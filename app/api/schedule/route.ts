@@ -80,9 +80,16 @@ export async function DELETE(req: NextRequest) {
   // 予約を消すときは、保管していた動画も消す（容量を無駄にしないため）
   const { data: row } = await supabaseAdmin
     .from("scheduled_posts")
-    .select("video_path")
+    .select("video_path, status")
     .eq("id", id)
     .single();
+  // TikTokに渡し終えて結果待ちのものは、消しても投稿は止められない。記録だけ消えて混乱するので断る
+  if (row?.status === "処理中") {
+    return NextResponse.json(
+      { error: "TikTokに渡し済みのため、取り消せません。結果が出るまでお待ちください。" },
+      { status: 409 }
+    );
+  }
   if (row?.video_path) {
     await supabaseAdmin.storage.from("scheduled-videos").remove([row.video_path]);
   }

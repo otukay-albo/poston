@@ -54,7 +54,7 @@ export function removeSchedule(id: string): void {
 // 上のlocalStorage版は「メモ」として残し、自動投稿の予約はこちらで扱う。
 
 
-export type AutoStatus = "予約" | "投稿済み" | "失敗";
+export type AutoStatus = "予約" | "処理中" | "投稿済み" | "失敗";
 
 export interface AutoPost {
   id: string;
@@ -68,6 +68,7 @@ export interface AutoPost {
   attempts: number;
   video_size: number | null;
   posted_at: string | null;
+  tiktok_url?: string | null; // 公開された投稿のリンク（分かった場合のみ）
 }
 
 export async function fetchAutoPosts(): Promise<{ ok: boolean; posts: AutoPost[]; error?: string; noKey?: boolean }> {

@@ -8,8 +8,14 @@ export async function GET() {
     .from("tiktok_accounts")
     .select("open_id", { count: "exact", head: true });
 
+  // 成功の確認に使う列（publish_id など）が作成済みか
+  const { error: colErr } = await supabaseAdmin
+    .from("scheduled_posts")
+    .select("publish_id, tiktok_post_id, tiktok_url", { head: true, count: "exact" });
+
   return NextResponse.json({
     ok: !error,
+    resultColumns: colErr ? "missing" : "ok", // 投稿結果の記録用の列があるか
     serverKey: hasServiceKey, // サーバー専用キーが設定されているか
     db: error ? "error" : "ok", // サーバーからDBを読めるか
   });

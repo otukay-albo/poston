@@ -272,6 +272,7 @@ export default function ScheduleCalendar({ onNewPost }: { onNewPost?: () => void
           ))}
           <span className="text-gray-300 dark:text-gray-700">|</span>
           <span>⏰ 予約（自動投稿）</span>
+          <span className="text-amber-500">⏳ TikTokで処理中</span>
           <span className="opacity-50">✓ 投稿済み</span>
           <span className="text-red-500">⚠ 失敗</span>
           <span className="opacity-70">破線=メモ（自動投稿されません）</span>
@@ -330,7 +331,7 @@ export default function ScheduleCalendar({ onNewPost }: { onNewPost?: () => void
                             style={{ background: colorFor(it.open_id), opacity: st === "投稿済み" ? 0.5 : 1 }}
                           >
                             <span className="font-bold tabular-nums">
-                              {st === "投稿済み" ? "✓ " : st === "失敗" ? "⚠ " : "⏰ "}{it.time}
+                              {st === "投稿済み" ? "✓ " : st === "失敗" ? "⚠ " : st === "処理中" ? "⏳ " : "⏰ "}{it.time}
                             </span>
                             <span className="block truncate opacity-95">{it.title || "（無題）"}</span>
                           </button>
@@ -397,9 +398,10 @@ export default function ScheduleCalendar({ onNewPost }: { onNewPost?: () => void
                           <span className={`text-xs px-2 py-0.5 rounded-full ${
                             status === "投稿済み" ? "bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300"
                             : status === "失敗" ? "bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300"
+                            : status === "処理中" ? "bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300"
                             : "bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300"
                           }`}>
-                            {status === "投稿済み" ? "✓ 投稿済み" : status === "失敗" ? "⚠ 失敗" : "⏰ 予約"}
+                            {status === "投稿済み" ? "✓ 投稿済み" : status === "失敗" ? "⚠ 失敗" : status === "処理中" ? "⏳ 処理中" : "⏰ 予約"}
                           </span>
                         ) : (
                           <span className="text-xs px-2 py-0.5 rounded-full border border-dashed border-gray-400 text-gray-500 dark:text-gray-400">
@@ -546,7 +548,7 @@ export default function ScheduleCalendar({ onNewPost }: { onNewPost?: () => void
             onClick={(e) => e.stopPropagation()}
           >
             <h2 className="font-bold text-lg mb-4">
-              {detail.status === "投稿済み" ? "✓ 投稿済み" : detail.status === "失敗" ? "⚠ 投稿に失敗しました" : "⏰ 予約（自動投稿）"}
+              {detail.status === "投稿済み" ? "✓ 投稿済み" : detail.status === "失敗" ? "⚠ 投稿に失敗しました" : detail.status === "処理中" ? "⏳ TikTokで処理中" : "⏰ 予約（自動投稿）"}
             </h2>
             <dl className="text-sm divide-y divide-gray-200 dark:divide-gray-800 border-y border-gray-200 dark:border-gray-800">
               {[
@@ -555,6 +557,7 @@ export default function ScheduleCalendar({ onNewPost }: { onNewPost?: () => void
                 ["公開範囲", 公開範囲ラベル[detail.privacy_level] || detail.privacy_level],
                 ["キャプション", detail.title || "（未入力）"],
                 ...(detail.video_size ? [["動画サイズ", `${(detail.video_size / 1048576).toFixed(1)} MB`]] : []),
+                ...(detail.status === "処理中" ? [["状況", "TikTokに渡しました。結果を確認しています（数分かかることがあります）"]] : []),
                 ...(detail.posted_at ? [[`投稿した時刻（${TZ[tz].label}）`, (() => { const z = utcToZoned(detail.posted_at!, tz); return `${fmtDate(z.date)} ${z.time}`; })()]] : []),
               ].map(([k, v]) => (
                 <div key={k} className="flex justify-between gap-4 py-2.5">
@@ -573,10 +576,25 @@ export default function ScheduleCalendar({ onNewPost }: { onNewPost?: () => void
               </div>
             )}
 
+            {detail.status === "投稿済み" && detail.tiktok_url && (
+              <a
+                href={detail.tiktok_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-4 block text-center text-sm border border-gray-300 dark:border-gray-700 rounded-lg py-2 hover:border-black dark:hover:border-white transition"
+              >
+                TikTokで投稿を開く ↗
+              </a>
+            )}
+
             <div className="flex items-center justify-between mt-6">
-              <button onClick={cancelDetail} disabled={busy} className="text-sm text-red-500 hover:text-red-600 disabled:opacity-40">
-                {busy ? "処理中..." : detail.status === "予約" ? "予約を取り消す" : "記録を削除"}
-              </button>
+              {detail.status === "処理中" ? (
+                <span className="text-xs text-gray-400">TikTokに渡したため、取り消しはできません</span>
+              ) : (
+                <button onClick={cancelDetail} disabled={busy} className="text-sm text-red-500 hover:text-red-600 disabled:opacity-40">
+                  {busy ? "処理中..." : detail.status === "予約" ? "予約を取り消す" : "記録を削除"}
+                </button>
+              )}
               <button
                 onClick={() => setDetail(null)}
                 className="border border-gray-300 dark:border-gray-700 text-gray-600 dark:text-gray-300 rounded-full px-5 py-2 text-sm hover:border-black dark:hover:border-white transition"

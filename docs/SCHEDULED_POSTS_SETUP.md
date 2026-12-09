@@ -23,7 +23,7 @@ create table scheduled_posts (
   brand_organic_toggle boolean default false,
   video_path text,                    -- Storage上の動画の場所
   video_size bigint,
-  status text default '予約',          -- 予約 / 投稿済み / 失敗
+  status text default '予約',          -- 予約 / 処理中 / 投稿済み / 失敗
   error text,                         -- 失敗した理由
   attempts int default 0,             -- 試行回数
   posted_at timestamptz,
@@ -41,6 +41,28 @@ alter table scheduled_posts enable row level security;
 
 これを忘れると、ブラウザに配信される公開キーだけで誰でもこのテーブルを読み書きできてしまう。
 Postonのサーバーは専用キー（`SUPABASE_SERVICE_ROLE_KEY`）でアクセスするため、有効にしても動作は変わらない。
+
+---
+
+### 1-2. 投稿結果を記録する列を足す（2026-12-09 追加）
+
+「投稿済み」を、TikTokが完了を確認してからにするために、次の列が必要。
+Supabase → **SQL Editor** → 新しいクエリに貼って **Run**。
+
+```sql
+alter table scheduled_posts
+  add column if not exists publish_id text,       -- TikTokの投稿番号（結果の問い合わせに使う）
+  add column if not exists tiktok_post_id text,   -- 公開された投稿のID（公開・審査通過後にのみ分かる）
+  add column if not exists tiktok_url text;       -- 公開された投稿のリンク
+```
+
+列が足されたかは、`https://poston-app-five.vercel.app/api/health` の
+`resultColumns` が `"ok"` になれば確認できる（`"missing"` なら未作成）。
+未作成のままでも投稿は動くが、結果の確認はされず、従来どおり送信完了で「投稿済み」になる。
+
+**状態の流れ**：予約 → 処理中（TikTokに渡した）→ 投稿済み（TikTokが完了を返した）／失敗（理由つき）。
+TikTok側の一時的な失敗（`internal` など）は、予約に戻して自動でやり直す。
+処理中のまま1時間たつと、失敗として扱う（TikTokアプリでの確認を案内する）。
 
 ---
 

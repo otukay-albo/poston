@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { planChunks, chunkRanges } from "@/app/lib/chunk";
+import { fetchPublishState, fetchShareUrl, failInfo, type PublishState } from "@/app/lib/tiktokStatus";
 
 // 予約時刻が来た投稿をTikTokへ送る。
 // 外部スケジューラ（cron-job.org）から数分おきに呼ばれる想定。
@@ -20,6 +21,18 @@ const MAX_ATTEMPTS = 3;
 const START_BUDGET_MS = 20_000;
 // 1回の実行で処理する件数の上限（暴走防止）
 const MAX_PER_RUN = 10;
+// TikTokへ送り終えたあと、結果（公開が完了したか）をその場で確かめる時間の限度。
+// 実行時間60秒のうち、ここまでに終わっていなければ、結果の確認は次回の定期実行に回す。
+const QUICK_CHECK_UNTIL_MS = 45_000;
+// 「処理中」のまま結果が分からない投稿を、失敗として扱うまでの時間。
+// TikTokがファイルを受け付ける期限（1時間）に合わせる。
+const PROCESSING_TIMEOUT_MS = 60 * 60 * 1000;
+// 1回の実行で結果を確認する件数の上限
+const MAX_CHECK = 10;
+// 公開後のリンクを探し続ける時間（審査に時間がかかることがあるため）
+const LINK_WATCH_MS = 6 * 60 * 60 * 1000;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 // これより大きい動画で失敗したら、原因としてサイズを案内する。
 // 保管場所の上限が50MBなので通常はそれ以下だが、実行時間(60秒)に収まらない場合の手がかりにする。
 const SIZE_WARN_BYTES = 40 * 1024 * 1024;
@@ -86,6 +99,8 @@ interface Due {
   video_path: string | null;
   video_size: number | null;
   attempts: number;
+  posted_at: string | null;
+  publish_id: string | null;
 }
 
 // 失敗を記録する。試行回数は着手時（claim）に加算済みなので、ここでは増やさない。
@@ -171,6 +186,117 @@ async function sweepOldPhotos() {
   if (old.length > 0) await supabaseAdmin.storage.from(BUCKET).remove(old);
 }
 
+// TikTokから届いた結果を、予約の記録に反映する。
+//   完了   → 「投稿済み」。保管していた動画を消す
+//   失敗   → 一時的な問題なら「予約」に戻してやり直す。それ以外は理由つきで「失敗」
+//   処理中 → そのまま（次回の定期実行でもう一度確かめる）
+async function settle(post: Due, token: string, state: PublishState): Promise<"done" | "failed" | "retry" | "pending"> {
+  if (state.kind === "complete") {
+    const postId = state.postIds[0] ?? null;
+    const url = postId ? await fetchShareUrl(token, postId) : null;
+    await supabaseAdmin
+      .from("scheduled_posts")
+      .update({ status: "投稿済み", error: null, tiktok_post_id: postId, tiktok_url: url })
+      .eq("id", post.id);
+    if (post.video_path) await supabaseAdmin.storage.from(BUCKET).remove([post.video_path]);
+    return "done";
+  }
+
+  if (state.kind === "failed") {
+    const info = failInfo(state.reason);
+    if (info.retry && post.attempts < MAX_ATTEMPTS) {
+      await supabaseAdmin
+        .from("scheduled_posts")
+        .update({ status: "予約", publish_id: null, error: `${info.message}自動でやり直します。` })
+        .eq("id", post.id);
+      return "retry";
+    }
+    await supabaseAdmin
+      .from("scheduled_posts")
+      .update({ status: "失敗", publish_id: null, error: info.message })
+      .eq("id", post.id);
+    if (post.video_path) await supabaseAdmin.storage.from(BUCKET).remove([post.video_path]);
+    return "failed";
+  }
+
+  if (state.kind === "error" && state.code === "invalid_publish_id") {
+    await supabaseAdmin
+      .from("scheduled_posts")
+      .update({
+        status: "失敗",
+        error: "TikTokに投稿の記録が見つかりませんでした。TikTokアプリで投稿されていないか確認してください。",
+      })
+      .eq("id", post.id);
+    if (post.video_path) await supabaseAdmin.storage.from(BUCKET).remove([post.video_path]);
+    return "failed";
+  }
+
+  // 通信の不調や処理中は、次回に回す
+  return "pending";
+}
+
+// 「処理中」の投稿について、TikTokに結果を問い合わせる
+async function checkProcessing(startedAt: number) {
+  const { data: rows, error } = await supabaseAdmin
+    .from("scheduled_posts")
+    .select("*")
+    .eq("status", "処理中")
+    .order("posted_at", { ascending: true })
+    .limit(MAX_CHECK);
+  if (error || !rows) return;
+
+  for (const row of rows as Due[]) {
+    if (Date.now() - startedAt > START_BUDGET_MS) break;
+
+    const sentAt = row.posted_at ? new Date(row.posted_at).getTime() : 0;
+    if (sentAt && Date.now() - sentAt > PROCESSING_TIMEOUT_MS) {
+      await supabaseAdmin
+        .from("scheduled_posts")
+        .update({
+          status: "失敗",
+          error: "TikTokから完了の連絡がありませんでした（1時間以上）。TikTokアプリで投稿されていないか確認してください。",
+        })
+        .eq("id", row.id);
+      if (row.video_path) await supabaseAdmin.storage.from(BUCKET).remove([row.video_path]);
+      continue;
+    }
+    if (!row.publish_id) continue;
+
+    const token = await ensureToken(row.open_id);
+    if (!token) continue;
+    const r = await settle(row, token, await fetchPublishState(token, row.publish_id));
+    console.log("check-processing:", row.account_name || row.open_id.slice(0, 8), r);
+  }
+}
+
+// 公開の投稿は、TikTokの審査を通ってからでないと投稿IDとリンクが分からない。
+// 「投稿済み」のうちリンクが未取得のものを、しばらくのあいだ探し直す。
+async function backfillLinks() {
+  const since = new Date(Date.now() - LINK_WATCH_MS).toISOString();
+  const { data: rows, error } = await supabaseAdmin
+    .from("scheduled_posts")
+    .select("*")
+    .eq("status", "投稿済み")
+    .is("tiktok_post_id", null)
+    .eq("privacy_level", "PUBLIC_TO_EVERYONE")
+    .not("publish_id", "is", null)
+    .gte("posted_at", since)
+    .limit(5);
+  if (error || !rows) return;
+
+  for (const row of rows as Due[]) {
+    const token = await ensureToken(row.open_id);
+    if (!token || !row.publish_id) continue;
+    const state = await fetchPublishState(token, row.publish_id);
+    if (state.kind !== "complete" || !state.postIds[0]) continue;
+    const url = await fetchShareUrl(token, state.postIds[0]);
+    await supabaseAdmin
+      .from("scheduled_posts")
+      .update({ tiktok_post_id: state.postIds[0], tiktok_url: url })
+      .eq("id", row.id);
+  }
+}
+
 async function handle(req: NextRequest) {
   if (!authorized(req)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
@@ -185,28 +311,39 @@ async function handle(req: NextRequest) {
     .select("id", { count: "exact", head: true })
     .eq("status", "予約")
     .lte("run_at", new Date().toISOString());
-
-  if (!count) {
-    return NextResponse.json({ ok: true, message: "実行する予約はありません" });
-  }
+  const { count: processing } = await supabaseAdmin
+    .from("scheduled_posts")
+    .select("id", { count: "exact", head: true })
+    .eq("status", "処理中");
 
   const startedAt = Date.now();
   after(async () => {
-    for (let n = 0; n < MAX_PER_RUN; n++) {
+    // 先に、TikTokに渡し終えた投稿の結果を確かめる（数秒で済む）
+    if (processing) await checkProcessing(startedAt).catch((e) => console.log("checkProcessing:", String(e)));
+
+    for (let n = 0; n < MAX_PER_RUN && count; n++) {
       // 残り時間が少なければ、新しい投稿は次の回に回す（1件目は必ず処理する）
       if (n > 0 && Date.now() - startedAt > START_BUDGET_MS) break;
       const post = await claimNext();
       if (!post) break;
-      const r = await processOne(post);
+      const r = await processOne(post, startedAt);
       console.log("run-schedule:", post.account_name || post.open_id.slice(0, 8), JSON.stringify(r));
     }
+
+    // 公開された投稿のリンクが、あとから分かったものを記録する
+    await backfillLinks().catch((e) => console.log("backfillLinks:", String(e)));
   });
 
-  return NextResponse.json({ ok: true, message: `${count}件の予約の処理を開始しました` });
+  return NextResponse.json({
+    ok: true,
+    message: count || processing
+      ? `予約${count ?? 0}件・結果待ち${processing ?? 0}件の処理を開始しました`
+      : "実行する予約はありません",
+  });
 }
 
 // 予約1件をTikTokへ投稿する
-async function processOne(post: Due): Promise<Record<string, unknown>> {
+async function processOne(post: Due, startedAt: number): Promise<Record<string, unknown>> {
   const label = post.account_name || post.open_id.slice(0, 8);
 
   try {
@@ -278,16 +415,46 @@ async function processOne(post: Due): Promise<Record<string, unknown>> {
       }
     }
 
-    // 4) 投稿済みにして、保管していた動画を消す
-    await supabaseAdmin
-      .from("scheduled_posts")
-      .update({ status: "投稿済み", posted_at: new Date().toISOString(), error: null })
-      .eq("id", post.id);
-    await supabaseAdmin.storage.from(BUCKET).remove([post.video_path]);
+    // 4) TikTokに渡し終えた。ここではまだ「投稿済み」にしない。
+    //    TikTokはこのあと内容を確認し、問題があれば失敗にするため、
+    //    「処理中」にして、TikTokが完了を返したときに初めて「投稿済み」にする。
+    //    動画は、TikTok側の一時的な失敗でやり直せるよう、結果が出るまで残しておく。
+    const publishId = initData.data?.publish_id ? String(initData.data.publish_id) : null;
+    const sentAt = new Date().toISOString();
+    const marked = publishId
+      ? await supabaseAdmin
+          .from("scheduled_posts")
+          .update({ status: "処理中", publish_id: publishId, posted_at: sentAt, error: null })
+          .eq("id", post.id)
+      : { error: new Error("publish_id がありません") };
+
+    if (!publishId || marked.error) {
+      // 結果を追跡できない場合（番号が返らない、または記録用の列がまだ無い場合）は、
+      // 従来どおり「投稿済み」にする。やり直して二重に投稿するよりは安全。
+      await supabaseAdmin
+        .from("scheduled_posts")
+        .update({ status: "投稿済み", posted_at: sentAt, error: null })
+        .eq("id", post.id);
+      await supabaseAdmin.storage.from(BUCKET).remove([post.video_path]);
+      return { ok: true, posted: { account: label }, note: "結果を追跡できませんでした" };
+    }
+
+    // 5) 多くはすぐ終わるので、時間に余裕があれば数回だけ結果を確かめる。
+    //    終わっていなければ、次回の定期実行で確かめる。
+    let outcome: string = "処理中";
+    for (let i = 0; i < 3 && Date.now() - startedAt < QUICK_CHECK_UNTIL_MS; i++) {
+      await sleep(2500);
+      const r = await settle(post, token, await fetchPublishState(token, publishId));
+      if (r !== "pending") {
+        outcome = r === "done" ? "投稿済み" : r === "retry" ? "やり直し" : "失敗";
+        break;
+      }
+    }
 
     return {
       ok: true,
-      posted: { account: label, size_mb: Number((size / 1048576).toFixed(1)) },
+      sent: { account: label, size_mb: Number((size / 1048576).toFixed(1)) },
+      outcome,
     };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
