@@ -3,11 +3,11 @@
 import { useState, useRef, useEffect } from "react";
 import AppShell from "../components/AppShell";
 import AccountAvatar from "../components/AccountAvatar";
-import LaClock from "../components/LaClock";
+import TzClock from "../components/TzClock";
 import ScheduleCalendar from "../components/ScheduleCalendar";
 import { getValidAccessToken, clearToken, setAccountProfile, getTeamKey } from "../lib/tiktokToken";
 import { fetchAutoPosts, type AutoPost } from "../lib/schedule";
-import { laDefaultDateTime, laToUTC, utcToLA } from "../lib/latime";
+import { TZ, useTz, getTz, tzDefaultDateTime, zonedToUTC, utcToZoned, convertZoned, type TzKey } from "../lib/tz";
 import { chunkRanges } from "../lib/chunk";
 
 const 公開設定ラベル: Record<string, string> = {
@@ -56,6 +56,20 @@ export default function 投稿ページ() {
   const [予約一覧, set予約一覧] = useState<AutoPost[]>([]);
   const [タブ, setタブ] = useState<"post" | "calendar">("post");
   const fileRef = useRef<HTMLInputElement>(null);
+  const [tz] = useTz();
+  const 前のtz = useRef<TzKey | null>(null);
+
+  // タイムゾーンを切り替えたら、入力中の予約日時を「同じ瞬間」のまま新しい表記へ移す
+  // （例: LA 9:00 と入力済みで日本時間に切り替えると、翌日 2:00 と表示される）
+  useEffect(() => {
+    const prev = 前のtz.current;
+    前のtz.current = tz;
+    if (!prev || prev === tz || !予約日付 || !予約時刻) return;
+    const c = convertZoned(予約日付, 予約時刻, prev, tz);
+    set予約日付(c.date);
+    set予約時刻(c.time);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tz]);
 
   // URLの ?tab=calendar で予約カレンダータブを直接開けるようにする
   useEffect(() => {
@@ -74,7 +88,9 @@ export default function 投稿ページ() {
       setアカウントID(token.open_id);
       // サーバーに登録済みの予約（自動投稿されるもの）を読み込む
       fetchAutoPosts().then((r) => { if (r.ok) set予約一覧(r.posts); });
-      const def = laDefaultDateTime();
+      // 初期値は、選択中のタイムゾーンでの現在日時
+      前のtz.current = getTz();
+      const def = tzDefaultDateTime(getTz());
       set予約日付(def.date);
       set予約時刻(def.time);
       try {
@@ -161,9 +177,9 @@ export default function 投稿ページ() {
         });
         if (!up.ok) throw new Error(`動画の保存に失敗しました (${up.status})`);
 
-        // 3) 予約を登録（LAの日時をUTCに変換して保存）
+        // 3) 予約を登録（選択中のタイムゾーンの日時をUTCに変換して保存）
         set進捗("予約を登録中...");
-        const run_at = laToUTC(予約日付, 予約時刻);
+        const run_at = zonedToUTC(予約日付, 予約時刻, tz);
         const res = await fetch("/api/schedule", {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-team-key": key },
@@ -297,18 +313,18 @@ export default function 投稿ページ() {
     set自社ブランド(false);
     setタイアップ(false);
     set投稿タイミング("now");
-    const def = laDefaultDateTime();
+    const def = tzDefaultDateTime(getTz());
     set予約日付(def.date);
     set予約時刻(def.time);
     if (fileRef.current) fileRef.current.value = "";
   };
 
-  // 下部ミニリスト用：これから自動投稿される予約を直近5件（表示はLA時間）
+  // 下部ミニリスト用：これから自動投稿される予約を直近5件（表示は選択中のタイムゾーン）
   const 今後の予約 = 予約一覧
     .filter((s) => s.status === "予約")
     .sort((a, b) => a.run_at.localeCompare(b.run_at))
     .slice(0, 5)
-    .map((s) => ({ ...s, ...utcToLA(s.run_at) }));
+    .map((s) => ({ ...s, ...utcToZoned(s.run_at, tz) }));
   const 予約日表示 = (d: string) => {
     const [y, m, day] = d.split("-").map(Number);
     const wd = ["日", "月", "火", "水", "木", "金", "土"][new Date(y, m - 1, day).getDay()];
@@ -348,7 +364,7 @@ export default function 投稿ページ() {
               </svg>
               <span className="font-bold text-lg">TikTokに投稿</span>
             </div>
-            <LaClock size="lg" className="mt-2" />
+            <TzClock size="lg" className="mt-2" />
           </div>
           {アカウント名 && (
             <div className="flex items-center gap-2 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-full px-3 py-1.5">
@@ -594,7 +610,7 @@ export default function 投稿ページ() {
                 <div className="mt-3 space-y-2">
                   <div className="flex gap-3">
                     <div className="flex-1">
-                      <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">日付（LA）</label>
+                      <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">日付（{TZ[tz].label}）</label>
                       <input
                         type="date"
                         value={予約日付}
@@ -603,7 +619,7 @@ export default function 投稿ページ() {
                       />
                     </div>
                     <div className="w-36">
-                      <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">時刻（LA）</label>
+                      <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">時刻（{TZ[tz].label}）</label>
                       <input
                         type="time"
                         value={予約時刻}
@@ -700,7 +716,7 @@ export default function 投稿ページ() {
                   value:
                     投稿タイミング === "now" ? "今すぐ投稿"
                     : 投稿タイミング === "draft" ? "TikTokの下書きに送る"
-                    : `予約 ${予約日付} ${予約時刻}（LA）`,
+                    : `予約 ${予約日付} ${予約時刻}（${TZ[tz].label}）`,
                 },
                 { label: "タイトル", value: タイトル || "（未入力）" },
                 ...(投稿タイミング === "draft"
@@ -780,7 +796,7 @@ export default function 投稿ページ() {
             </h2>
             <p className="text-gray-500 dark:text-gray-400 mb-8 max-w-sm mx-auto leading-relaxed">
               {投稿タイミング === "schedule"
-                ? `${予約日付} ${予約時刻}（LA）で予約カレンダーに登録しました`
+                ? `${予約日付} ${予約時刻}（${TZ[tz].label}）で予約カレンダーに登録しました`
                 : 投稿タイミング === "draft"
                 ? "TikTokアプリの通知から下書きを開き、音楽やエフェクトを追加してご自身で投稿してください。処理に数分かかる場合があります。"
                 : "TikTokに動画を投稿しました。処理に数分かかる場合があります。"}

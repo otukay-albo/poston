@@ -4,6 +4,8 @@ import { useEffect, useState, useMemo } from "react";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
 } from "recharts";
+import { TZ, useTz, hourInTz } from "../lib/tz";
+import { TzSwitch } from "./TzClock";
 
 interface Row {
   account_name: string;
@@ -69,14 +71,8 @@ export default function TrendAnalysis({ analyticsNames }: { analyticsNames: stri
       .slice(0, 15);
   }, [latest]);
 
-  // 投稿時刻をロサンゼルス時間の「時」に変換
-  const laHour = (iso: string) => {
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return null;
-    return Number(
-      new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", hourCycle: "h23" }).format(d)
-    );
-  };
+  // 投稿時間帯は、選択中のタイムゾーン（LA時間 / 日本時間）で集計する
+  const [tz] = useTz();
 
   const median = (nums: number[]) => {
     if (nums.length === 0) return 0;
@@ -90,7 +86,7 @@ export default function TrendAnalysis({ analyticsNames }: { analyticsNames: stri
     for (let i = 0; i < 24; i++) map.set(i, []);
     latest.forEach((r) => {
       if (!r.posted_at) return;
-      const hour = laHour(r.posted_at);
+      const hour = hourInTz(r.posted_at, tz);
       if (hour === null) return;
       map.get(hour)!.push(r.view_count || 0);
     });
@@ -100,7 +96,7 @@ export default function TrendAnalysis({ analyticsNames }: { analyticsNames: stri
       avgViews: views.length > 0 ? Math.round(views.reduce((s, v) => s + v, 0) / views.length) : 0,
       count: views.length,
     }));
-  }, [latest]);
+  }, [latest, tz]);
 
   if (!analyticsNames || analyticsNames.length === 0) return null;
 
@@ -177,8 +173,11 @@ export default function TrendAnalysis({ analyticsNames }: { analyticsNames: stri
 
       {!loading && !error && tab === "hour" && (
         <div className="bg-gray-50 dark:bg-gray-900 rounded-xl p-6">
-          <h2 className="font-bold text-lg mb-2">投稿時間帯別パフォーマンス（LA時間基準）</h2>
-          <p className="text-gray-500 dark:text-gray-400 text-sm mb-6">ロサンゼルス時間で、どの時間帯に投稿すると再生数（中央値）が伸びやすいか</p>
+          <div className="flex items-center justify-between gap-3 flex-wrap mb-2">
+            <h2 className="font-bold text-lg">投稿時間帯別パフォーマンス（{TZ[tz].label}基準）</h2>
+            <TzSwitch />
+          </div>
+          <p className="text-gray-500 dark:text-gray-400 text-sm mb-6">{TZ[tz].label}で、どの時間帯に投稿すると再生数（中央値）が伸びやすいか</p>
           <ResponsiveContainer width="100%" height={300}>
             <BarChart data={hourData}>
               <CartesianGrid strokeDasharray="3 3" />
@@ -192,7 +191,7 @@ export default function TrendAnalysis({ analyticsNames }: { analyticsNames: stri
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-gray-200 dark:border-gray-800 text-gray-500 dark:text-gray-400">
-                  <th className="text-left py-3 px-4">時間帯（LA）</th>
+                  <th className="text-left py-3 px-4">時間帯（{TZ[tz].label}）</th>
                   <th className="text-right py-3 px-4">投稿本数</th>
                   <th className="text-right py-3 px-4">再生数中央値</th>
                   <th className="text-right py-3 px-4">平均再生数</th>

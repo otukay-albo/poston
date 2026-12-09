@@ -14,6 +14,8 @@ export interface ScheduledPost {
   time: string; // HH:MM
   title: string; // キャプション
   status: ScheduleStatus;
+  // date/time がどのタイムゾーンでの表記か。未設定の古いメモはLA時間として扱う
+  tz?: "LA" | "JST";
 }
 
 const KEY = "poston_schedule";

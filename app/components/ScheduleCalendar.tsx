@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import LaClock from "./LaClock";
+import TzClock from "./TzClock";
 import { listAccounts, type StoredToken } from "../lib/tiktokToken";
-import { laTodayYMD, laDefaultDateTime, utcToLA } from "../lib/latime";
+import { TZ, useTz, tzToday, tzDefaultDateTime, utcToZoned, convertZoned } from "../lib/tz";
 import {
   listSchedule,
   addSchedule,
@@ -49,8 +49,9 @@ const 公開範囲ラベル: Record<string, string> = {
 // 予約カレンダー本体（投稿ページのタブ内で使用）
 // onNewPost: 「＋予約を追加」で投稿タブへ切り替えるためのコールバック
 export default function ScheduleCalendar({ onNewPost }: { onNewPost?: () => void }) {
-  const la = laTodayYMD();
-  const [view, setView] = useState({ year: la.year, month: la.month });
+  const [tz] = useTz();
+  const today = tzToday(tz);
+  const [view, setView] = useState({ year: today.year, month: today.month });
   const [mode, setMode] = useState<"calendar" | "list">("calendar");
   const [items, setItems] = useState<ScheduledPost[]>([]);
   const [accounts, setAccounts] = useState<StoredToken[]>([]);
@@ -119,14 +120,16 @@ export default function ScheduleCalendar({ onNewPost }: { onNewPost?: () => void
   // 自動投稿の予約とメモを、同じ形に揃えて1つの一覧にする
   const allItems = useMemo<CalItem[]>(() => {
     const autos: CalItem[] = autoPosts.map((p) => {
-      const la = utcToLA(p.run_at);
-      return { kind: "auto", id: p.id, open_id: p.open_id, date: la.date, time: la.time, title: p.title, post: p };
+      const z = utcToZoned(p.run_at, tz);
+      return { kind: "auto", id: p.id, open_id: p.open_id, date: z.date, time: z.time, title: p.title, post: p };
     });
-    const memos: CalItem[] = items.map((m) => ({
-      kind: "memo", id: m.id, open_id: m.open_id, date: m.date, time: m.time, title: m.title, memo: m,
-    }));
+    // メモは書いたときのタイムゾーンで保存されているので、表示中のタイムゾーンへ移して並べる
+    const memos: CalItem[] = items.map((m) => {
+      const z = convertZoned(m.date, m.time, m.tz || "LA", tz);
+      return { kind: "memo", id: m.id, open_id: m.open_id, date: z.date, time: z.time, title: m.title, memo: m };
+    });
     return [...autos, ...memos];
-  }, [autoPosts, items]);
+  }, [autoPosts, items, tz]);
 
   const byDate = useMemo(() => {
     const map = new Map<string, CalItem[]>();
@@ -149,7 +152,7 @@ export default function ScheduleCalendar({ onNewPost }: { onNewPost?: () => void
     setView((v) => (v.month === 11 ? { year: v.year + 1, month: 0 } : { year: v.year, month: v.month + 1 }));
 
   const openNew = (date?: string) => {
-    const def = laDefaultDateTime();
+    const def = tzDefaultDateTime(tz);
     setForm({
       open_id: accounts[0]?.open_id || "",
       date: date || def.date,
@@ -158,7 +161,9 @@ export default function ScheduleCalendar({ onNewPost }: { onNewPost?: () => void
       status: "予約",
     });
   };
-  const openEdit = (it: ScheduledPost) => setForm({ ...it, editingId: it.id });
+  // 編集フォームには、表示中のタイムゾーンでの日時を入れる
+  const openEdit = (it: ScheduledPost) =>
+    setForm({ ...it, ...convertZoned(it.date, it.time, it.tz || "LA", tz), editingId: it.id });
 
   const saveForm = () => {
     if (!form || !form.open_id || !form.date) return;
@@ -169,6 +174,7 @@ export default function ScheduleCalendar({ onNewPost }: { onNewPost?: () => void
       time: form.time || "00:00",
       title: form.title || "",
       status: (form.status as ScheduleStatus) || "予約",
+      tz, // 入力したときのタイムゾーンを記録する
     };
     if (form.editingId) updateSchedule(form.editingId, payload);
     else addSchedule(payload);
@@ -184,7 +190,7 @@ export default function ScheduleCalendar({ onNewPost }: { onNewPost?: () => void
     }
   };
 
-  const isToday = (d: number) => view.year === la.year && view.month === la.month && d === la.day;
+  const isToday = (d: number) => view.year === today.year && view.month === today.month && d === today.day;
 
   // ステータス別の見た目（予約=通常 / 下書き=破線 / 投稿済み=淡色＋✓）
   const chipDeco = (status: ScheduleStatus) => ({
@@ -212,12 +218,12 @@ export default function ScheduleCalendar({ onNewPost }: { onNewPost?: () => void
           )}
           {mode === "list" && <div className="text-base font-bold">予約リスト</div>}
           <span className="text-[11px] text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-full px-2.5 py-0.5">
-            時刻はLA基準
+            時刻は{TZ[tz].label}
           </span>
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
-          <LaClock />
+          <TzClock />
           <div className="inline-flex bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-full p-0.5">
             {(["calendar", "list"] as const).map((m) => (
               <button
@@ -359,7 +365,7 @@ export default function ScheduleCalendar({ onNewPost }: { onNewPost?: () => void
               <thead>
                 <tr className="border-b border-gray-200 dark:border-gray-800 text-gray-500 dark:text-gray-400 text-left">
                   <th className="px-4 py-2.5">アカウント</th>
-                  <th className="px-4 py-2.5 whitespace-nowrap">予約日時（LA）</th>
+                  <th className="px-4 py-2.5 whitespace-nowrap">予約日時（{TZ[tz].label}）</th>
                   <th className="px-4 py-2.5">状態</th>
                   <th className="px-4 py-2.5">キャプション</th>
                   <th className="px-4 py-2.5">ハッシュタグ</th>
@@ -430,7 +436,7 @@ export default function ScheduleCalendar({ onNewPost }: { onNewPost?: () => void
       )}
 
       <p className="text-[11px] text-gray-400 dark:text-gray-600 mt-2">
-        ⏰の予約は、時刻（LA）になると自動でTikTokに投稿されます（5分おきに確認）。日付クリックでメモを追加できます。
+        ⏰の予約は、予約時刻になると自動でTikTokに投稿されます（5分おきに確認）。表示は{TZ[tz].label}です。日付クリックでメモを追加できます。
       </p>
 
       {/* 追加・編集モーダル */}
@@ -464,7 +470,7 @@ export default function ScheduleCalendar({ onNewPost }: { onNewPost?: () => void
               </div>
               <div className="flex gap-3">
                 <div className="flex-1">
-                  <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">日付（LA）</label>
+                  <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">日付（{TZ[tz].label}）</label>
                   <input
                     type="date"
                     value={form.date || ""}
@@ -473,7 +479,7 @@ export default function ScheduleCalendar({ onNewPost }: { onNewPost?: () => void
                   />
                 </div>
                 <div className="w-32">
-                  <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">時刻（LA）</label>
+                  <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">時刻（{TZ[tz].label}）</label>
                   <input
                     type="time"
                     value={form.time || ""}
@@ -545,11 +551,11 @@ export default function ScheduleCalendar({ onNewPost }: { onNewPost?: () => void
             <dl className="text-sm divide-y divide-gray-200 dark:divide-gray-800 border-y border-gray-200 dark:border-gray-800">
               {[
                 ["アカウント", detail.account_name || nameFor(detail.open_id)],
-                ["予約日時（LA）", (() => { const la = utcToLA(detail.run_at); return `${fmtDate(la.date)} ${la.time}`; })()],
+                [`予約日時（${TZ[tz].label}）`, (() => { const z = utcToZoned(detail.run_at, tz); return `${fmtDate(z.date)} ${z.time}`; })()],
                 ["公開範囲", 公開範囲ラベル[detail.privacy_level] || detail.privacy_level],
                 ["キャプション", detail.title || "（未入力）"],
                 ...(detail.video_size ? [["動画サイズ", `${(detail.video_size / 1048576).toFixed(1)} MB`]] : []),
-                ...(detail.posted_at ? [["投稿した時刻（LA）", (() => { const la = utcToLA(detail.posted_at!); return `${fmtDate(la.date)} ${la.time}`; })()]] : []),
+                ...(detail.posted_at ? [[`投稿した時刻（${TZ[tz].label}）`, (() => { const z = utcToZoned(detail.posted_at!, tz); return `${fmtDate(z.date)} ${z.time}`; })()]] : []),
               ].map(([k, v]) => (
                 <div key={k} className="flex justify-between gap-4 py-2.5">
                   <dt className="text-gray-500 dark:text-gray-400 shrink-0">{k}</dt>
