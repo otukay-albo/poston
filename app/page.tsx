@@ -9,9 +9,9 @@ export const metadata: Metadata = {
 const 機能 = [
   {
     icon: "📝",
-    title: "動画の投稿",
+    title: "動画・写真の投稿",
     lead: "TikTokに直接投稿",
-    body: "パソコンから動画を選び、キャプション・公開範囲・コメントやデュエットの可否を設定して投稿できます。公開範囲は毎回ご自身で選ぶ方式で、初期値は設定していません。",
+    body: "パソコンから動画または写真（最大35枚）を選び、キャプション・公開範囲・コメントの可否などを設定して投稿できます。公開範囲は毎回ご自身で選ぶ方式で、初期値は設定していません。",
   },
   {
     icon: "📥",
@@ -74,7 +74,7 @@ const よくある質問 = [
   },
   {
     q: "写真（画像）の投稿はできますか？",
-    a: "現在は動画のみに対応しています。写真投稿の分析数値もTikTokから提供されていないため、表示できません。",
+    a: "できます。投稿画面で「写真」に切り替えると、最大35枚までまとめて投稿できます（現在は「今すぐ投稿」のみで、予約と下書きには対応していません）。なお、写真投稿の分析数値はTikTokから提供されていないため、表示できません。",
   },
   {
     q: "取得したデータは誰が見られますか？",
@@ -199,6 +199,7 @@ export default function Home() {
                 <li>・投稿済み動画の再生数・いいね・コメント・シェア数</li>
                 <li>・動画の長さと投稿日時</li>
                 <li>・予約投稿の動画とキャプション（予約時刻まで一時的に保存し、投稿後に削除します）</li>
+                <li>・写真投稿の画像（TikTokに渡すため一時的に保存し、約2時間後に削除します）</li>
               </ul>
             </div>
             <div className="bg-gray-900 border border-gray-800 rounded-2xl p-7">
@@ -249,7 +250,7 @@ export default function Home() {
               Sign-in uses TikTok Login only — Poston never creates or receives a password. With the
               user&apos;s permission we read the account name and avatar, follower and video counts,
               and the view / like / comment / share counts of their own posts, and we use the Content
-              Posting API to publish a video or upload it as a draft. For a scheduled post, the video is
+              Posting API to publish a video or photos, or to upload a video as a draft. For a scheduled post, the video is
               held temporarily until the scheduled time and deleted after it is published. Metrics that TikTok does not
               expose to third-party tools — saves, average watch time and audience demographics —
               are not available in Poston, and we say so plainly rather than estimating them.

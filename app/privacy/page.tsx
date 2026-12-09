@@ -11,7 +11,7 @@ export default function PrivacyPage() {
 
       <div className="max-w-3xl mx-auto px-8 py-16 flex-1">
         <h1 className="text-3xl font-bold mb-2">Privacy Policy</h1>
-        <p className="text-gray-500 text-sm mb-10">Last updated: November 14, 2026</p>
+        <p className="text-gray-500 text-sm mb-10">Last updated: December 9, 2026</p>
 
         <div className="space-y-8 text-gray-300 leading-relaxed">
           <section>
@@ -88,6 +88,12 @@ export default function PrivacyPage() {
                 private cloud storage (Supabase) until the scheduled time, and is deleted once the post has
                 been published, when you cancel the schedule, or when posting has finally failed. We do not
                 keep video files permanently.
+              </li>
+              <li>
+                <strong className="text-white">Uploaded photos.</strong> TikTok accepts photo posts only by
+                retrieving the images from a URL. When you post photos, the image files are therefore held
+                temporarily in our private cloud storage (Supabase) and served to TikTok at a URL that cannot
+                be guessed. They are deleted automatically about two hours after upload.
               </li>
               <li>
                 <strong className="text-white">Scheduled post details</strong> (the caption, the scheduled
