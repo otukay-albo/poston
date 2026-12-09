@@ -25,6 +25,9 @@ const 審査済み = true;
 
 type ステップ = "編集" | "確認" | "完了";
 
+// 予約投稿で預かれる動画の上限。保管場所（Supabase無料プラン）の1ファイルあたりの上限に合わせる
+const 予約の上限バイト = 50 * 1024 * 1024;
+
 export default function 投稿ページ() {
   const [ステップ, setステップ] = useState<ステップ>("編集");
   const [動画ファイル, set動画ファイル] = useState<File | null>(null);
@@ -321,6 +324,10 @@ export default function 投稿ページ() {
     set予約時刻(def.time);
     if (fileRef.current) fileRef.current.value = "";
   };
+
+  // 予約では動画をいったん保管場所に置く。無料プランの上限（1ファイル50MB）を超えると保存できない
+  const 予約サイズ超過 =
+    投稿タイミング === "schedule" && !!動画ファイル && 動画ファイル.size > 予約の上限バイト;
 
   // 下部ミニリスト用：これから自動投稿される予約を直近5件（表示は選択中のタイムゾーン）
   const 今後の予約 = 予約一覧
@@ -661,11 +668,11 @@ export default function 投稿ページ() {
                   <p className="text-xs text-gray-400 dark:text-gray-600 leading-relaxed">
                     ※ 動画はPostonに一時保存され、指定時刻になると自動でTikTokに投稿されます（投稿後に削除）。ブラウザを閉じていても実行されます。
                   </p>
-                  {/* サーバーの実行時間に収まらない大きさは、予約前に知らせる */}
-                  {動画ファイル && 動画ファイル.size > 60 * 1024 * 1024 && (
-                    <p className="text-xs text-yellow-700 dark:text-yellow-500 leading-relaxed bg-yellow-50 dark:bg-yellow-950/40 border border-yellow-300 dark:border-yellow-800 rounded-lg p-3">
-                      ⚠️ この動画は {(動画ファイル.size / 1048576).toFixed(0)}MB あり、自動投稿が時間切れで失敗する可能性があります（目安は60MB以下）。
-                      書き出し設定でビットレートを下げるか、「今すぐ投稿」をご利用ください。
+                  {/* 保管場所（無料プラン）は1ファイル50MBまで。超える動画は保存できないので、予約自体を止める */}
+                  {予約サイズ超過 && (
+                    <p className="text-xs text-red-600 dark:text-red-400 leading-relaxed bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-lg p-3">
+                      この動画は {(動画ファイル!.size / 1048576).toFixed(0)}MB あり、予約できません（予約できるのは50MBまでです）。
+                      書き出し設定でビットレートを下げて小さくするか、「今すぐ投稿」をご利用ください。
                     </p>
                   )}
                 </div>
@@ -688,6 +695,7 @@ export default function 投稿ページ() {
                   // 下書き送信はTikTokアプリ側で設定するため公開範囲は不要
                   (投稿タイミング !== "draft" && !公開設定) ||
                   (投稿タイミング === "schedule" && (!予約日付 || !予約時刻)) ||
+                  予約サイズ超過 ||
                   // 商用開示オンなら、いずれかの種別を選ぶまで進めない
                   (商用開示 && !自社ブランド && !タイアップ) ||
                   // ブランドコンテンツは非公開で投稿できない

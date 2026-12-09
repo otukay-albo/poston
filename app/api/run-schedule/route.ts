@@ -20,9 +20,9 @@ const MAX_ATTEMPTS = 3;
 const START_BUDGET_MS = 20_000;
 // 1回の実行で処理する件数の上限（暴走防止）
 const MAX_PER_RUN = 10;
-// 無料プランの実行時間(60秒)で安全に扱えるサイズの目安。
-// 実測で撮影動画は約110MB/分のため、これは30秒強に相当する。
-const SIZE_WARN_BYTES = 60 * 1024 * 1024;
+// これより大きい動画で失敗したら、原因としてサイズを案内する。
+// 保管場所の上限が50MBなので通常はそれ以下だが、実行時間(60秒)に収まらない場合の手がかりにする。
+const SIZE_WARN_BYTES = 40 * 1024 * 1024;
 
 function authorized(req: NextRequest): boolean {
   const secret = process.env.CRON_SECRET;
