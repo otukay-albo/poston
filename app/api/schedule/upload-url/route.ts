@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin, hasServiceKey } from "@/lib/supabaseAdmin";
 
-// 予約投稿用の動画をアップロードするための署名付きURLを発行する。
+// 予約投稿用の動画、または写真投稿用の画像をアップロードするための署名付きURLを発行する。
 // ブラウザはこのURLへ直接アップロードするため、Vercelのリクエスト上限(4.5MB)を回避できる。
 // バケットは非公開のままなので、URLを持つ人以外は読めない。
 
@@ -25,9 +25,14 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { filename } = await req.json().catch(() => ({ filename: "" }));
-  const ext = (String(filename || "").match(/\.(mp4|mov|m4v)$/i)?.[1] || "mp4").toLowerCase();
-  const path = `${Date.now()}-${Math.random().toString(16).slice(2)}.${ext}`;
+  const { filename, kind } = await req.json().catch(() => ({ filename: "", kind: "" }));
+  const rand = `${Date.now()}-${Math.random().toString(16).slice(2)}${Math.random().toString(16).slice(2)}`;
+  // 写真投稿の画像は photos/ 以下に置く（ブラウザ側でJPEGに変換済みのものだけを受け付ける）。
+  // TikTokが取りに来られるよう /media/<名前> で配信し、一定時間後に自動で削除する。
+  const path =
+    kind === "photo"
+      ? `photos/${rand}.jpg`
+      : `${rand}.${(String(filename || "").match(/\.(mp4|mov|m4v)$/i)?.[1] || "mp4").toLowerCase()}`;
 
   const { data, error } = await supabaseAdmin.storage.from(BUCKET).createSignedUploadUrl(path);
   if (error) {

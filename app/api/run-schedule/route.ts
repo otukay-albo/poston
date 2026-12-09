@@ -157,10 +157,27 @@ async function claimNext(): Promise<Due | null> {
   return null;
 }
 
+// 写真投稿のために預かった画像を片付ける。
+// TikTokは画像の取り込みに最大1時間かけることがあるため、余裕をみて2時間たったものを削除する。
+const PHOTO_KEEP_MS = 2 * 60 * 60 * 1000;
+async function sweepOldPhotos() {
+  const { data } = await supabaseAdmin.storage
+    .from(BUCKET)
+    .list("photos", { limit: 200, sortBy: { column: "created_at", order: "asc" } });
+  const cutoff = Date.now() - PHOTO_KEEP_MS;
+  const old = (data || [])
+    .filter((f) => f.created_at && new Date(f.created_at).getTime() < cutoff)
+    .map((f) => `photos/${f.name}`);
+  if (old.length > 0) await supabaseAdmin.storage.from(BUCKET).remove(old);
+}
+
 async function handle(req: NextRequest) {
   if (!authorized(req)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
+
+  // 定期実行のたびに、古くなった写真投稿用の画像も片付ける（応答は待たせない）
+  after(() => sweepOldPhotos().catch((e) => console.log("sweepOldPhotos:", String(e))));
 
   // 何件待っているかだけ数えて、すぐ応答する
   const { count } = await supabaseAdmin

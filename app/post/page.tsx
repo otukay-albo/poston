@@ -5,6 +5,7 @@ import AppShell from "../components/AppShell";
 import AccountAvatar from "../components/AccountAvatar";
 import TzClock from "../components/TzClock";
 import ScheduleCalendar from "../components/ScheduleCalendar";
+import PhotoPostForm from "../components/PhotoPostForm";
 import { getValidAccessToken, clearToken, setAccountProfile, getTeamKey } from "../lib/tiktokToken";
 import { fetchAutoPosts, type AutoPost } from "../lib/schedule";
 import { TZ, useTz, getTz, tzDefaultDateTime, zonedToUTC, utcToZoned, convertZoned, type TzKey } from "../lib/tz";
@@ -55,6 +56,8 @@ export default function 投稿ページ() {
   const [予約時刻, set予約時刻] = useState("");
   const [予約一覧, set予約一覧] = useState<AutoPost[]>([]);
   const [タブ, setタブ] = useState<"post" | "calendar">("post");
+  // 投稿する内容の種類（動画 / 写真）
+  const [種類, set種類] = useState<"video" | "photo">("video");
   const fileRef = useRef<HTMLInputElement>(null);
   const [tz] = useTz();
   const 前のtz = useRef<TzKey | null>(null);
@@ -124,7 +127,7 @@ export default function 投稿ページ() {
 
   const 再ログイン = () => {
     clearToken();
-    window.location.href = "/";
+    window.location.href = "/login";
   };
 
   const ファイル選択 = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -397,7 +400,34 @@ export default function 投稿ページ() {
           </div>
         )}
 
-        {!読込中 && !再ログイン必要 && ステップ === "編集" && (
+        {/* 動画 / 写真 の切り替え（入力を始める前の画面でだけ選べる） */}
+        {!読込中 && !再ログイン必要 && (種類 === "photo" || ステップ === "編集") && (
+          <div className="inline-flex bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-full p-0.5 mb-6">
+            {([
+              { v: "video", l: "動画" },
+              { v: "photo", l: "写真" },
+            ] as const).map((o) => (
+              <button
+                key={o.v}
+                type="button"
+                onClick={() => set種類(o.v)}
+                className={`px-5 py-1.5 rounded-full text-sm transition ${
+                  種類 === o.v
+                    ? "bg-black dark:bg-white text-white dark:text-black font-bold"
+                    : "text-gray-500 dark:text-gray-400 hover:text-black dark:hover:text-white"
+                }`}
+              >
+                {o.l}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {!読込中 && !再ログイン必要 && 種類 === "photo" && (
+          <PhotoPostForm 公開設定候補={公開設定候補} コメント不可={コメント不可} />
+        )}
+
+        {種類 === "video" && !読込中 && !再ログイン必要 && ステップ === "編集" && (
           <div className="space-y-6">
             <div className="relative border-2 border-dashed border-gray-300 dark:border-gray-700 rounded-xl p-10 text-center transition hover:border-gray-500 dark:hover:border-gray-400">
               {動画URL ? (
@@ -701,7 +731,7 @@ export default function 投稿ページ() {
           </div>
         )}
 
-        {!再ログイン必要 && ステップ === "確認" && (
+        {種類 === "video" && !再ログイン必要 && ステップ === "確認" && (
           <div className="space-y-6">
             <h2 className="font-bold text-lg">投稿内容の確認</h2>
 
@@ -784,7 +814,7 @@ export default function 投稿ページ() {
           </div>
         )}
 
-        {ステップ === "完了" && (
+        {種類 === "video" && ステップ === "完了" && (
           <div className="text-center py-20">
             <p className="text-5xl mb-4">
               {投稿タイミング === "schedule" ? "📅" : 投稿タイミング === "draft" ? "📥" : "✅"}
