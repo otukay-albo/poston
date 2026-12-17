@@ -44,21 +44,44 @@ Postonのサーバーは専用キー（`SUPABASE_SERVICE_ROLE_KEY`）でアク�
 
 ---
 
-### 1-2. 投稿結果を記録する列を足す（2026-12-09 追加）
+### 1-2. 列を足す（2026-12-09 追加・2026-12-17 拡張）
 
-「投稿済み」を、TikTokが完了を確認してからにするために、次の列が必要。
+次の機能のために、列が必要。**1回のSQLでまとめて足す**（何度実行しても安全）。
+- 「投稿済み」を、TikTokが完了を確認してからにする（`publish_id` など）
+- 写真の予約投稿（`media_type` `photo_paths` `description`）
+- スプレッドシートからの登録（`source` `external_ref`）
+
 Supabase → **SQL Editor** → 新しいクエリに貼って **Run**。
 
 ```sql
 alter table scheduled_posts
-  add column if not exists publish_id text,       -- TikTokの投稿番号（結果の問い合わせに使う）
-  add column if not exists tiktok_post_id text,   -- 公開された投稿のID（公開・審査通過後にのみ分かる）
-  add column if not exists tiktok_url text;       -- 公開された投稿のリンク
+  add column if not exists publish_id text,        -- TikTokの投稿番号（結果の問い合わせに使う）
+  add column if not exists tiktok_post_id text,    -- 公開された投稿のID（公開・審査通過後にのみ分かる）
+  add column if not exists tiktok_url text,        -- 公開された投稿のリンク
+  add column if not exists media_type text default 'VIDEO',  -- VIDEO / PHOTO
+  add column if not exists photo_paths text[],     -- 写真の元画像の保存先（投稿の直前に変換する）
+  add column if not exists description text default '',      -- 写真の説明文
+  add column if not exists source text default 'app',        -- app（画面から）/ sheet（シートから）
+  add column if not exists external_ref text;      -- シートの行の識別番号（二重登録の防止）
+
+create unique index if not exists scheduled_posts_external_ref_key
+  on scheduled_posts (external_ref) where external_ref is not null;
 ```
 
 列が足されたかは、`https://poston-app-five.vercel.app/api/health` の
 `resultColumns` が `"ok"` になれば確認できる（`"missing"` なら未作成）。
-未作成のままでも投稿は動くが、結果の確認はされず、従来どおり送信完了で「投稿済み」になる。
+未作成のままでも、画面からの動画の予約投稿は動く（結果の確認はされず、従来どおり送信完了で「投稿済み」になる）。
+シートからの登録と写真の予約は、列が無いと「データベースの準備が未完了です」と断る。
+
+### 1-3. シート用の合言葉（APIキー）を設定する
+
+シートのスクリプトからPostonを呼ぶための合言葉。Vercelの環境変数 **`SHEET_API_KEYS`** に置く。
+
+- 24文字以上の英数字。Terminalで `openssl rand -hex 32` を実行すると作れる
+- **カンマ区切りで複数置ける**（用途ごとに分けておけば、1つだけ止められる）
+- **有効期限は設けない**。止めたいときは、その1つを消して再デプロイする
+- 合言葉はチャットやGitHubに書かない。Vercelと、シートのスクリプトの「スクリプト プロパティ」にだけ置く
+- 設定できたかは `/api/health` の `sheetKeys`（有効なキーの数）で確認できる
 
 **状態の流れ**：予約 → 処理中（TikTokに渡した）→ 投稿済み（TikTokが完了を返した）／失敗（理由つき）。
 TikTok側の一時的な失敗（`internal` など）は、予約に戻して自動でやり直す。

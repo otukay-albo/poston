@@ -8,14 +8,18 @@ export async function GET() {
     .from("tiktok_accounts")
     .select("open_id", { count: "exact", head: true });
 
-  // 成功の確認に使う列（publish_id など）が作成済みか
+  // 成功の確認・写真の予約・シート連携に使う列が作成済みか
   const { error: colErr } = await supabaseAdmin
     .from("scheduled_posts")
-    .select("publish_id, tiktok_post_id, tiktok_url", { head: true, count: "exact" });
+    .select("publish_id, tiktok_post_id, tiktok_url, media_type, photo_paths, description, source, external_ref", {
+      head: true,
+      count: "exact",
+    });
 
   return NextResponse.json({
     ok: !error,
-    resultColumns: colErr ? "missing" : "ok", // 投稿結果の記録用の列があるか
+    resultColumns: colErr ? "missing" : "ok", // 追加の列（結果の記録・写真予約・シート連携）があるか
+    sheetKeys: (process.env.SHEET_API_KEYS || "").split(",").filter((k) => k.trim().length >= 24).length, // 有効なシート用キーの数（値は返さない）
     serverKey: hasServiceKey, // サーバー専用キーが設定されているか
     db: error ? "error" : "ok", // サーバーからDBを読めるか
   });

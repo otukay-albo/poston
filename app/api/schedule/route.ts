@@ -80,7 +80,7 @@ export async function DELETE(req: NextRequest) {
   // 予約を消すときは、保管していた動画も消す（容量を無駄にしないため）
   const { data: row } = await supabaseAdmin
     .from("scheduled_posts")
-    .select("video_path, status")
+    .select("*")
     .eq("id", id)
     .single();
   // TikTokに渡し終えて結果待ちのものは、消しても投稿は止められない。記録だけ消えて混乱するので断る
@@ -90,8 +90,10 @@ export async function DELETE(req: NextRequest) {
       { status: 409 }
     );
   }
-  if (row?.video_path) {
-    await supabaseAdmin.storage.from("scheduled-videos").remove([row.video_path]);
+  // 動画、または写真の元画像を、保管場所から消す
+  const media = [...(row?.video_path ? [row.video_path] : []), ...((row?.photo_paths as string[] | null) || [])];
+  if (media.length > 0) {
+    await supabaseAdmin.storage.from("scheduled-videos").remove(media);
   }
 
   const { error } = await supabaseAdmin.from("scheduled_posts").delete().eq("id", id);

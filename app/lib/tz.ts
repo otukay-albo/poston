@@ -1,15 +1,14 @@
 import { useEffect, useState } from "react";
+import { TZ, pad, parts, type TzKey } from "./tzCore";
+
+// 変換の部分は tzCore.ts に分けた。これまでどおり、ここからも読み込める
+export { TZ, zonedToUTC } from "./tzCore";
+export type { TzKey } from "./tzCore";
+import { zonedToUTC } from "./tzCore";
 
 // 表示・入力に使うタイムゾーン（LA時間 / 日本時間）の切り替え。
 // 人によってLA時間で投稿を考える人と日本時間で見る人がいるため、利用者ごと（ブラウザごと）に選べる。
 // 予約時刻はUTCで保存しているので、切り替えても登録済みの予約がずれることはない。
-
-export type TzKey = "LA" | "JST";
-
-export const TZ: Record<TzKey, { id: string; label: string; short: string; clock: string }> = {
-  LA: { id: "America/Los_Angeles", label: "LA時間", short: "LA", clock: "LOS ANGELES" },
-  JST: { id: "Asia/Tokyo", label: "日本時間", short: "日本", clock: "TOKYO" },
-};
 
 const KEY = "poston_tz";
 const EVENT = "poston-tz-change";
@@ -48,30 +47,6 @@ export function useTz(): [TzKey, (tz: TzKey) => void] {
   return [tz, setTz];
 }
 
-const pad = (n: number) => String(n).padStart(2, "0");
-
-function parts(tz: TzKey, date: Date = new Date()) {
-  const p = new Intl.DateTimeFormat("en-CA", {
-    timeZone: TZ[tz].id,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date);
-  const g = (t: string) => p.find((x) => x.type === t)?.value ?? "";
-  return {
-    year: Number(g("year")),
-    month: Number(g("month")) - 1, // 0-11
-    day: Number(g("day")),
-    hour: g("hour"),
-    minute: g("minute"),
-    second: g("second"),
-  };
-}
-
 // そのタイムゾーンでの「今日」
 export function tzToday(tz: TzKey): { year: number; month: number; day: number } {
   const { year, month, day } = parts(tz);
@@ -108,23 +83,6 @@ export function tzDateLabelJa(tz: TzKey, date: Date = new Date()): string {
     day: "numeric",
     weekday: "short",
   }).format(date);
-}
-
-// ある瞬間において、そのタイムゾーンがUTCから何ミリ秒ずれているか
-function offsetAt(tz: TzKey, instant: number): number {
-  const p = parts(tz, new Date(instant));
-  const shown = Date.UTC(p.year, p.month, p.day, Number(p.hour), Number(p.minute), Number(p.second));
-  return instant - shown;
-}
-
-// 「そのタイムゾーンでの日付＋時刻」を、実際のUTC時刻（ISO文字列）に変換する。
-// 夏時間の切替当日は1回目の概算でオフセットが1時間ずれることがあるため、求めた時刻で測り直す。
-export function zonedToUTC(date: string, time: string, tz: TzKey): string {
-  const [y, m, d] = date.split("-").map(Number);
-  const [hh, mm] = time.split(":").map(Number);
-  const asUTC = Date.UTC(y, m - 1, d, hh, mm, 0);
-  const guess = asUTC + offsetAt(tz, asUTC);
-  return new Date(asUTC + offsetAt(tz, guess)).toISOString();
 }
 
 // UTCの時刻（ISO文字列）を、そのタイムゾーンでの日付・時刻に変換する
