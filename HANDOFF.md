@@ -23,7 +23,7 @@
   → 投稿後に動画を削除。失敗は最大3回まで再試行し、理由を記録する
 - 予約カレンダーはサーバーの予約と連動（⏰予約／⏳処理中／✓投稿済み／⚠失敗）。
 - **「投稿済み」はTikTokが完了を返したときだけ**（2026-12-09〜）。送信直後は「処理中」で、定期実行のたびにTikTokへ結果を問い合わせる。要 `docs/SCHEDULED_POSTS_SETUP.md` の 1-2（列の追加SQL。写真予約・シート連携の列も同じSQLで足す）。
-- **シート連携（2026-12-17 実装中）**：`/api/sheet/{accounts,upload-url,posts,status}`（`x-api-key` で認証。キーは環境変数 `SHEET_API_KEYS`）。写真の予約投稿に対応（元画像を `raw/` に置き、投稿の直前に `sharp` でJPEG 1080p以内へ変換して `photos/` に配信）。シート側のスクリプトとひな形は未作成。
+- **シート連携（2026-12-17 実装中）**：`/api/sheet/{accounts,upload-url,posts,status}`（`x-api-key` で認証。キーは環境変数 `SHEET_API_KEYS`）。写真の予約投稿に対応（元画像を `raw/` に置き、投稿の直前に `sharp` でJPEG 1080p以内へ変換して `photos/` に配信）。シート側のスクリプト（`docs/sheet/Code.gs`）と手順書（`docs/SHEET_SETUP.md`）は作成済み（2026-12-17）。模擬試験29項目は合格。**本物のGoogleシート・ドライブ・Postonでの動作は未確認**（先に列追加SQLと `SHEET_API_KEYS` の設定が必要）。
   破線の項目はブラウザ内のメモで、自動投稿されない
 - 設定手順と必要な環境変数は `docs/SCHEDULED_POSTS_SETUP.md`
 - **制約**：無料プランは実行時間60秒まで。撮影動画は実測で約110MB/分あるため、
